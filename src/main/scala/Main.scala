@@ -91,6 +91,7 @@ object Main extends App {
     }
     clear
   }
+
   /** Is `to` a legal destination for the piece at `from`? */
   def isLegalMove(board: Board, from: Position, to: Position): Boolean = {
     if (from == to) return false
@@ -100,7 +101,6 @@ object Main extends App {
 
     val piece = pieceOpt.get
 
-    // Can't capture your own piece
     board(to) match {
       case Some(target) if target.color == piece.color => return false
       case _ =>
@@ -114,8 +114,6 @@ object Main extends App {
 
     piece.kind match {
       case Pawn =>
-        // Forward 1 (empty only), forward 2 from start (empty only),
-        // or diagonal capture 1
         if (df == 0 && dr == forward) board(to).isEmpty
         else if (df == 0 && dr == 2 * forward) {
           val startRank = if (piece.color == White) 2 else 7
@@ -145,6 +143,48 @@ object Main extends App {
     }
   }
 
+  // ---------- CHECK / CHECKMATE ----------
+
+  def opponent(color: Color): Color =
+    if (color == White) Black else White
+
+  def piecesOf(board: Board, color: Color): List[(Position, Piece)] =
+    board.pieces.toList.filter { case (_, p) => p.color == color }
+
+  def findKing(board: Board, color: Color): Option[Position] =
+    board.pieces.collectFirst {
+      case (pos, Piece(c, King)) if c == color => pos
+    }
+
+  /** Is `square` attacked by any piece of `byColor`? */
+  def isAttacked(board: Board, square: Position, byColor: Color): Boolean =
+    piecesOf(board, byColor).exists { case (from, _) =>
+      isLegalMove(board, from, square)
+    }
+
+  def isInCheck(board: Board, color: Color): Boolean =
+    findKing(board, color) match {
+      case None       => false
+      case Some(king) => isAttacked(board, king, opponent(color))
+    }
+
+  val allSquares: List[Position] =
+    (for {
+      f <- ('a' to 'h').toList
+      r <- (1 to 8).toList
+    } yield Position(f, r))
+
+  /** All moves for `color` that leave their own king safe. */
+  def legalMoves(board: Board, color: Color): List[(Position, Position)] = {
+    for {
+      (from, _) <- piecesOf(board, color)
+      to        <- allSquares
+      if isLegalMove(board, from, to)
+      next       = board.move(from, to)
+      if !isInCheck(next, color)
+    } yield (from, to)
+  }
+
   // ---------- REPL ----------
 
   def parsePos(s: String): Option[Position] =
@@ -157,6 +197,20 @@ object Main extends App {
   def loop(board: Board, turn: Color): Unit = {
     println()
     println(board.render())
+
+    val inCheck = isInCheck(board, turn)
+    val moves   = legalMoves(board, turn)
+
+    if (moves.isEmpty && inCheck) {
+      println(s"♛ CHECKMATE! ${opponent(turn)} wins.")
+      return
+    }
+    if (moves.isEmpty && !inCheck) {
+      println("🤝 STALEMATE — draw.")
+      return
+    }
+
+    if (inCheck) println(s"⚠️  ${turn}'s king is in CHECK!")
     println(s"${turn} to move. Enter move (e.g. e2 e4) or 'quit':")
 
     scala.io.StdIn.readLine() match {
@@ -179,8 +233,12 @@ object Main extends App {
                   loop(board, turn)
                 } else {
                   val next = board.move(f, t)
-                  val nextTurn = if (turn == White) Black else White
-                  loop(next, nextTurn)
+                  if (isInCheck(next, turn)) {
+                    println(s"⚠️  That move leaves your king in check — illegal.")
+                    loop(board, turn)
+                  } else {
+                    loop(next, opponent(turn))
+                  }
                 }
               case _ =>
                 println("⚠️  Bad square. Use format like 'e2 e4'.")
